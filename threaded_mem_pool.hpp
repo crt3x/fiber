@@ -45,6 +45,7 @@ private:
   size_t m_objects_per_page;
   size_t m_object_size;
   size_t m_object_alignment;
+  size_t m_max_objects;
 };
 
 template <typename T> class ThreadedObjectPool {

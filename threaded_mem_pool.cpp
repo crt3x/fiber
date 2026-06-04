@@ -1,9 +1,11 @@
 #include "threaded_mem_pool.hpp"
+#include <algorithm>
 
 ThreadedMemoryPool::ThreadedMemoryPool()
     : m_freelist_head(InvalidIndex), m_freelist(nullptr), m_pages(nullptr),
       m_max_pages(0), m_page_count(0), m_grow_lock(false), m_page_size(0),
-      m_objects_per_page(0), m_object_size(0), m_object_alignment(0) {}
+      m_objects_per_page(0), m_object_size(0), m_object_alignment(0),
+      m_max_objects(0) {}
 
 bool ThreadedMemoryPool::initialize(size_t page_size, size_t object_size,
                                     size_t object_alignment,
@@ -26,13 +28,14 @@ bool ThreadedMemoryPool::initialize(size_t page_size, size_t object_size,
     max_page_padding = object_alignment - alignof(max_align_t);
 
   m_objects_per_page = (page_size - max_page_padding) / object_size;
-  m_max_pages = max_objects / m_objects_per_page;
+  m_max_pages = (max_objects + m_objects_per_page - 1) / m_objects_per_page;
 
   m_page_size = page_size;
   m_page_count = 0;
   m_object_size = object_size;
   m_object_alignment = object_alignment;
   m_grow_lock = false;
+  m_max_objects = max_objects;
 
   // The freelist is not resizable, allocate enough for the maximum capacity
   m_freelist = new uint32_t[max_objects];
@@ -88,7 +91,9 @@ uint32_t ThreadedMemoryPool::alloc() {
 
         // Push the new objects into the freelist
         size_t base_index = page_index * m_objects_per_page;
-        for (uint32_t i = 0; i < m_objects_per_page; i++) {
+        size_t object_count =
+            std::min(m_objects_per_page, m_max_objects - base_index);
+        for (uint32_t i = 0; i < object_count; i++) {
           freelist_push(base_index + i);
         }
 

@@ -47,6 +47,7 @@ Verify subsequent allocs return nullptr
 Free all slots from multiple threads simultaneously
 Verify the pool is fully usable again afterward
 */
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <threaded_mem_pool.hpp>
 #include <unordered_set>
@@ -54,7 +55,7 @@ Verify the pool is fully usable again afterward
 
 class PoolTest : public ::testing::Test {
 protected:
-  static constexpr size_t page_size = 4096;
+  static constexpr size_t page_size = 2048;
   static constexpr size_t object_size = 256;
   static constexpr size_t object_align = 32;
   static constexpr size_t max_objects = 100;
@@ -106,7 +107,8 @@ TEST_F(PoolTest, FreeOnEmptyPool) {
 */
 
 TEST_F(PoolTest, ConcurrentAllocsAreUnique) {
-  size_t num_threads = std::thread::hardware_concurrency();
+  size_t num_threads =
+      std::min<size_t>(std::thread::hardware_concurrency(), max_objects);
   size_t allocs_per_thread = max_objects / num_threads;
 
   std::vector<std::vector<void *>> results(num_threads);
