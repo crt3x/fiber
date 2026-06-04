@@ -1,0 +1,22 @@
+include(GoogleTest)
+
+find_package(GTest REQUIRED)
+
+add_executable(threaded_mem_pool_tests threaded_mem_pool_tests.cpp ${CMAKE_SOURCE_DIR}/threaded_mem_pool.cpp)
+target_include_directories(threaded_mem_pool_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(threaded_mem_pool_tests GTest::gtest_main)
+gtest_discover_tests(threaded_mem_pool_tests)
+
+add_executable(threaded_mem_pool_tests_asan threaded_mem_pool_tests.cpp ${CMAKE_SOURCE_DIR}/threaded_mem_pool.cpp)
+target_include_directories(threaded_mem_pool_tests_asan PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(threaded_mem_pool_tests_asan GTest::gtest_main)
+target_compile_options(threaded_mem_pool_tests_asan PRIVATE -fsanitize=address,undefined)
+target_link_options(threaded_mem_pool_tests_asan PRIVATE -fsanitize=address,undefined)
+gtest_discover_tests(threaded_mem_pool_tests_asan)
+
+add_executable(threaded_mem_pool_tests_tsan threaded_mem_pool_tests.cpp ${CMAKE_SOURCE_DIR}/threaded_mem_pool.cpp)
+target_include_directories(threaded_mem_pool_tests_tsan PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(threaded_mem_pool_tests_tsan GTest::gtest_main)
+target_compile_options(threaded_mem_pool_tests_tsan PRIVATE -fsanitize=thread)
+target_link_options(threaded_mem_pool_tests_tsan PRIVATE -fsanitize=thread)
+gtest_discover_tests(threaded_mem_pool_tests_tsan)

@@ -5,6 +5,8 @@
 #include <queue>
 #include <thread>
 
+#include "threaded_mem_pool.hpp"
+
 /*
 Fiber *main_fiber = nullptr;
 
@@ -107,6 +109,17 @@ int main() {
   lock.unlock();
   queue_cv.notify_one();
   t.join();
+
+  ThreadedMemoryPool pool;
+  if (!pool.initialize(4096, 256, 32, 8192))
+    return -1;
+  for (size_t i = 0; i < 8192; i++) {
+    auto index = pool.alloc();
+    if (index == ThreadedMemoryPool::InvalidIndex)
+      throw;
+    auto obj = pool.get(index);
+  }
+  pool.shutdown();
 
   return 0;
 }

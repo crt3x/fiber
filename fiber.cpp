@@ -46,12 +46,15 @@ extern "C" void switch_fiber_impl(Fiber *from, const Fiber *to);
 JobCounter::JobCounter() : m_counter(1), m_job_index(g_job_index) {}
 
 void JobCounter::increment() {
+  // Use relaxed ordering, since we only require the increment to be atomic and
+  // we don't care if the job starts running before it happens
   m_counter.fetch_add(1, std::memory_order::relaxed);
 }
 
 void JobCounter::decrement() {
-  int c = m_counter.fetch_sub(1, std::memory_order::relaxed);
-  if (c == 1) {
+  // Use acquire-relese ordering so that all writes from this job are visible
+  // to the dependent job
+  if (m_counter.fetch_sub(1, std::memory_order::acq_rel) == 1) {
     g_sched.ready_queue.push(m_job_index);
   }
 }
