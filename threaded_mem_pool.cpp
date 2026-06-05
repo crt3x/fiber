@@ -38,7 +38,7 @@ bool ThreadedMemoryPool::initialize(size_t page_size, size_t object_size,
   m_max_objects = max_objects;
 
   // The freelist is not resizable, allocate enough for the maximum capacity
-  m_freelist = new uint32_t[max_objects];
+  m_freelist = new ThreadedMemoryPool::IndexType[max_objects];
   if (!m_freelist)
     return false;
   m_pages = new Page[m_max_pages];
@@ -62,8 +62,8 @@ void ThreadedMemoryPool::shutdown() {
   }
 }
 
-uint32_t ThreadedMemoryPool::alloc() {
-  std::optional<uint32_t> index;
+ThreadedMemoryPool::IndexType ThreadedMemoryPool::alloc() {
+  std::optional<ThreadedMemoryPool::IndexType> index;
   do {
     // Pull an index from the freelist
     index = freelist_pop();
@@ -109,6 +109,8 @@ uint32_t ThreadedMemoryPool::alloc() {
 }
 
 void *ThreadedMemoryPool::get(uint32_t index) {
+  if (index == InvalidIndex)
+    return nullptr;
   size_t page_index = index / m_objects_per_page;
   size_t object_index = index % m_objects_per_page;
   return m_pages[page_index].data + object_index * m_object_size;
@@ -130,7 +132,7 @@ uint32_t ThreadedMemoryPool::get_tagged_ptr_index(TaggedPtr ptr) {
 }
 
 // Add an element to the head of the free list
-void ThreadedMemoryPool::freelist_push(uint32_t index) {
+void ThreadedMemoryPool::freelist_push(ThreadedMemoryPool::IndexType index) {
   TaggedPtr old_head;
   TaggedPtr new_head;
   do {
@@ -143,10 +145,11 @@ void ThreadedMemoryPool::freelist_push(uint32_t index) {
 }
 
 // Pop an element from the head of the free list
-std::optional<uint32_t> ThreadedMemoryPool::freelist_pop() {
+std::optional<ThreadedMemoryPool::IndexType>
+ThreadedMemoryPool::freelist_pop() {
   TaggedPtr old_head;
   TaggedPtr new_head;
-  uint32_t index;
+  ThreadedMemoryPool::IndexType index;
   do {
     old_head = m_freelist_head.load(std::memory_order::acquire);
     index = get_tagged_ptr_index(old_head);
@@ -169,7 +172,7 @@ std::optional<uint32_t> ThreadedMemoryPool::freelist_pop() {
     new_head =
         make_tagged_ptr(get_tagged_ptr_tag(old_head) + 1, m_freelist[index]);
   } while (!m_freelist_head.compare_exchange_weak(old_head, new_head,
-                                                  std::memory_order::acquire,
+                                                  std::memory_order::relaxed,
                                                   std::memory_order::relaxed));
   return index;
 }

@@ -2,13 +2,16 @@
 Basic single-threaded functionality
 
 Allocate one object, verify the returned pointer is non-null and correctly
-aligned Allocate and free repeatedly, verify the same slot is reused (LIFO
-property of Treiber stack) Allocate until a new page is triggered, verify the
-new page's objects are also correctly aligned Allocate beyond max capacity,
-verify nullptr is returned Allocate all slots, free all slots, allocate all
-again — verify no slots are lost
+aligned - DONE
+Allocate and free repeatedly, verify the same slot is reused (LIFO property of
+Treiber stack) - DONE
+Allocate until a new page is triggered, verify the new page's
+objects are also correctly aligned - DONE
+Allocate beyond max capacity, verify nullptr is returned - DONE
+Allocate all slots, free all slots, allocate all again — verify no slots are
+lost - DONE
 
-Multithreaded correctness
+Multithreaded correctness - DONE
 The core invariant to verify is that no two threads ever receive the same slot
 simultaneously. The standard way to test this: cpp// N threads each allocate M
 objects simultaneously
@@ -24,8 +27,8 @@ for each thread:
 start_flag = true
 join all threads
 assert all recorded pointers are unique
-Multithreaded alloc/free interleaving
 
+Multithreaded alloc/free interleaving
 N threads continuously allocate and free in a loop for a fixed duration
 Verify no pointer is ever returned twice while still allocated
 Verify alignment on every returned pointer
@@ -70,8 +73,8 @@ protected:
 };
 
 TEST_F(PoolTest, AllocsAreAligned) {
-  for (size_t i = 0; i < 10; i++) {
-    auto index = pool.alloc();
+  for (size_t i = 0; i < max_objects; i++) {
+    ThreadedMemoryPool::IndexType index = pool.alloc();
     ASSERT_NE(index, ThreadedMemoryPool::InvalidIndex);
     void *ptr = pool.get(index);
     ASSERT_NE(ptr, nullptr);
@@ -79,32 +82,55 @@ TEST_F(PoolTest, AllocsAreAligned) {
   }
 }
 
-/*
-TEST_F(PoolTest, AllocOnFullPool) {
+TEST_F(PoolTest, FillAndEmptyPool) {
+  std::unordered_set<ThreadedMemoryPool::IndexType> allocated_indices;
   for (size_t i = 0; i < max_objects; i++) {
-    auto index = pool.alloc();
+    ThreadedMemoryPool::IndexType index = pool.alloc();
     ASSERT_NE(index, ThreadedMemoryPool::InvalidIndex);
     void *ptr = pool.get(index);
     ASSERT_NE(ptr, nullptr);
+    allocated_indices.insert(index);
   }
-  auto index = pool.alloc();
+  ThreadedMemoryPool::IndexType index = pool.alloc();
   ASSERT_EQ(index, ThreadedMemoryPool::InvalidIndex);
+  void *ptr = pool.get(index);
+  ASSERT_EQ(ptr, nullptr);
+  for (auto &index : allocated_indices) {
+    pool.free(index);
+  }
+  std::unordered_set<ThreadedMemoryPool::IndexType> allocated_indices_2;
+  for (size_t i = 0; i < max_objects; i++) {
+    ThreadedMemoryPool::IndexType index = pool.alloc();
+    ASSERT_NE(index, ThreadedMemoryPool::InvalidIndex);
+    void *ptr = pool.get(index);
+    ASSERT_NE(ptr, nullptr);
+    allocated_indices_2.insert(index);
+  }
+  EXPECT_EQ(allocated_indices, allocated_indices_2);
 }
 
 TEST_F(PoolTest, RepeatedAllocsReuseAddress) {
-  auto index = pool.alloc();
-  pool.free(index);
-  auto index2 = pool.alloc();
-  EXPECT_EQ(index, index2);
+  std::vector<ThreadedMemoryPool::IndexType> allocated_indices;
+  for (size_t i = 0; i < max_objects; i++) {
+    ThreadedMemoryPool::IndexType index = pool.alloc();
+    ASSERT_NE(index, ThreadedMemoryPool::InvalidIndex);
+    allocated_indices.push_back(index);
+  }
+  for (const auto &index : allocated_indices) {
+    pool.free(index);
+  }
+  std::vector<ThreadedMemoryPool::IndexType> allocated_indices_2;
+  for (size_t i = 0; i < max_objects; i++) {
+    ThreadedMemoryPool::IndexType index = pool.alloc();
+    ASSERT_NE(index, ThreadedMemoryPool::InvalidIndex);
+    allocated_indices_2.push_back(index);
+  }
+  ASSERT_EQ(allocated_indices.size(), allocated_indices_2.size());
+  for (size_t i = 0; i < allocated_indices.size(); i++) {
+    EXPECT_EQ(allocated_indices[i],
+              allocated_indices_2[allocated_indices.size() - 1 - i]);
+  }
 }
-
-TEST_F(PoolTest, FreeOnEmptyPool) {
-  auto index = pool.alloc();
-  pool.free(index);
-  auto index2 = pool.alloc();
-  EXPECT_EQ(index, index2);
-}
-*/
 
 TEST_F(PoolTest, ConcurrentAllocsAreUnique) {
   size_t num_threads =

@@ -10,24 +10,26 @@ class ThreadedMemoryPool {
   using ObjectType = int;
 
 public:
-  static constexpr uint32_t InvalidIndex = std::numeric_limits<uint32_t>::max();
+  using IndexType = uint32_t;
+  static constexpr IndexType InvalidIndex =
+      std::numeric_limits<IndexType>::max();
 
   ThreadedMemoryPool();
 
   bool initialize(size_t page_size, size_t object_size, size_t object_alignment,
                   size_t max_objects);
   void shutdown();
-  uint32_t alloc();
-  void *get(uint32_t index);
-  void free(uint32_t index);
+  IndexType alloc();
+  void *get(IndexType index);
+  void free(IndexType index);
 
 private:
   static TaggedPtr make_tagged_ptr(uint32_t tag, uint32_t index);
   static uint32_t get_tagged_ptr_tag(TaggedPtr ptr);
   static uint32_t get_tagged_ptr_index(TaggedPtr ptr);
 
-  void freelist_push(uint32_t index);
-  std::optional<uint32_t> freelist_pop();
+  void freelist_push(IndexType index);
+  std::optional<IndexType> freelist_pop();
 
   struct Page {
     std::byte *mem;
@@ -35,7 +37,7 @@ private:
   };
 
   std::atomic<TaggedPtr> m_freelist_head;
-  uint32_t *m_freelist;
+  IndexType *m_freelist;
 
   Page *m_pages;
   size_t m_max_pages;
@@ -57,7 +59,7 @@ public:
   private:
     friend class ThreadedObjectPool;
 
-    uint32_t m_index;
+    ThreadedMemoryPool::IndexType m_index;
     T *m_obj;
   };
 
@@ -68,7 +70,7 @@ public:
   void shutdown() { return m_pool.shutdown(); }
 
   Object alloc() {
-    uint32_t index = m_pool.alloc();
+    ThreadedMemoryPool::IndexType index = m_pool.alloc();
     return {.m_index = index,
             .m_obj = reinterpret_cast<T *>(m_pool.get(index))};
   }
