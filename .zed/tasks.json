@@ -1,0 +1,14 @@
+// Project tasks configuration. See https://zed.dev/docs/tasks for documentation.
+//
+// Example:
+[
+  {
+    "label": "Config Debug",
+    "command": "cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_ASM_COMPILER=clang++ -DCMAKE_CXX_FLAGS=\"-Wall -Wextra -Wpedantic\" -DCMAKE_ASM_FLAGS=\"-Wall -Wextra -Wpedantic\"",
+    "reveal": "always",
+    "reveal_target": "dock",
+    "hide": "never",
+    "shell": "system",
+    "save": "all",
+  },
+]

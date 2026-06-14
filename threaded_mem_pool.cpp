@@ -160,7 +160,7 @@ ThreadedMemoryPool::freelist_pop() {
     // T2 -> pops X, pops Y, pushes X
     // If T2 completes those operations in between T1 computing new_head and
     // CASing head, the CAS will succeed, since head will still contain
-    // X. However, the new_head value computed by A is now stale and points to
+    // X. However, the new_head value computed by T1 is now stale and points to
     // Y, even though T2 already popped Y. The list becomes corrupted. To
     // prevent it, the upper bits of head are used as a tag, which is
     // incremented by one on every pop. This makes T1's CAS on head fail if
