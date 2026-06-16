@@ -11,4 +11,13 @@
     "shell": "system",
     "save": "all",
   },
+  {
+    "label": "Build",
+    "command": "cmake --build build && cmake --install build --prefix install",
+    "reveal": "always",
+    "reveal_target": "dock",
+    "hide": "never",
+    "shell": "system",
+    "save": "all",
+  },
 ]

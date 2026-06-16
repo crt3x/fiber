@@ -146,6 +146,7 @@ TEST_F(PoolTest, ConcurrentAllocsAreUnique) {
     for (size_t i = 0; i < allocs_per_thread; i++) {
       auto index = pool.alloc();
       ASSERT_LT(index, max_objects);
+      *reinterpret_cast<int *>(pool.get(index)) += 2;
       results[tid].push_back(pool.get(index));
     }
   };
