@@ -57,6 +57,9 @@ int main() {
   std::condition_variable queue_cv;
   bool quit;
 
+  if (!job_scheduler_init(2))
+    return -1;
+
   auto t = std::thread([&]() {
     while (true) {
       auto lock = std::unique_lock(queue_mutex);
@@ -110,16 +113,7 @@ int main() {
   queue_cv.notify_one();
   t.join();
 
-  ThreadedMemoryPool pool;
-  if (!pool.initialize(4096, 256, 32, 8192))
-    return -1;
-  for (size_t i = 0; i < 8192; i++) {
-    auto index = pool.alloc();
-    if (index == ThreadedMemoryPool::InvalidIndex)
-      throw;
-    auto obj = pool.get(index);
-  }
-  pool.shutdown();
+  job_scheduler_shutdown();
 
   return 0;
 }

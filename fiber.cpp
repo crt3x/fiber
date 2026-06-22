@@ -1,9 +1,15 @@
 #include "fiber.hpp"
+#include "threaded_mem_pool.hpp"
+#include <atomic>
 #include <cstdint>
 #include <cstring>
-#include <limits>
+#include <mutex>
 #include <queue>
-#include <vector>
+#include <thread>
+
+#ifdef __SANITIZE_THREAD__
+#include <sanitizer/tsan_interface.h>
+#endif
 
 struct Fiber {
   uint64_t rbx = 0;
@@ -15,35 +21,47 @@ struct Fiber {
   uint64_t rip = 0;
   uint64_t rsp = 0;
   char *stack = nullptr;
+#ifdef __SANITIZE_THREAD__
+  void *tsan_fiber = nullptr;
+#endif
 };
 
 struct Job {
   Fiber fiber;
   void (*func)(void *) = nullptr;
   alignas(std::max_align_t) std::byte arg[32];
-  size_t next_free_index = 0;
   bool completed = false;
   size_t stack_size = 0;
   JobCounter *notify_counter = nullptr;
 };
 
-struct JobScheduler {
-  std::vector<Job> jobs;
-  size_t first_free_job_index = 0;
-  std::queue<size_t> ready_queue;
-  size_t job_count = 0;
+struct {
+  std::vector<std::thread> worker_threads;
+  std::atomic<bool> stop;
+  ThreadedObjectPool<Job> job_pool;
+  std::mutex ready_queue_mutex;
+  std::queue<ThreadedObjectPool<Job>::Object> ready_queue;
+  std::atomic<size_t> job_count = 0;
 } static g_sched;
 
-// The fiber being run by the current thread
-static thread_local Fiber *g_fiber = nullptr;
-static thread_local size_t g_job_index = std::numeric_limits<size_t>::max();
-static thread_local JobCounter *g_wait_counter = nullptr;
-static thread_local Fiber g_scheduler_fiber;
+struct {
+  size_t thread_index = 0;
+  ThreadedObjectPool<Job>::Object job;
+  JobCounter *wait_counter = nullptr;
+  Fiber scheduler_fiber;
+} static thread_local g_worker_thread_state;
 
 // Platform-specific implementation of context switching
 extern "C" void switch_fiber_impl(Fiber *from, const Fiber *to);
 
-JobCounter::JobCounter() : m_counter(1), m_job_index(g_job_index) {}
+static void switch_fiber(Fiber *from, const Fiber *to) {
+#ifdef __SANITIZE_THREAD__
+  __tsan_switch_to_fiber(to->tsan_fiber, 0);
+#endif
+  switch_fiber_impl(from, to);
+}
+
+JobCounter::JobCounter() : m_counter(1), m_continuation(nullptr) {}
 
 void JobCounter::increment() {
   // Use relaxed ordering, since we only require the increment to be atomic and
@@ -55,134 +73,140 @@ void JobCounter::decrement() {
   // Use acquire-relese ordering so that all writes from this job are visible
   // to the dependent job
   if (m_counter.fetch_sub(1, std::memory_order::acq_rel) == 1) {
-    g_sched.ready_queue.push(m_job_index);
+    auto lock = std::unique_lock(g_sched.ready_queue_mutex);
+    g_sched.ready_queue.push(
+        *reinterpret_cast<ThreadedObjectPool<Job>::Object *>(m_continuation));
   }
-}
-
-Fiber *convert_thread_to_fiber() {
-  if (!g_fiber)
-    g_fiber = new Fiber;
-  return g_fiber;
-}
-
-void convert_fiber_to_thread() {
-  if (g_fiber) {
-    delete g_fiber;
-    g_fiber = nullptr;
-  }
-}
-
-Fiber *create_fiber(void (*func)(), size_t stack_size) {
-  if (!func)
-    return nullptr;
-  char *stack = new char[stack_size];
-  if (!stack)
-    return nullptr;
-  Fiber *fiber = new Fiber;
-  fiber->stack = stack;
-  fiber->rsp = reinterpret_cast<uint64_t>(stack + stack_size - 1);
-  // Make sure the stack is aligned according to the ABI: when CALL is executed,
-  // it must be 16 bytes aligned, then CALL pushes 8 bytes onto it
-  fiber->rsp = (fiber->rsp & 0xFFFFFFFFFFFFFF00) - 8;
-  fiber->rip = reinterpret_cast<uint64_t>(func);
-  return fiber;
-}
-
-void destroy_fiber(Fiber *fiber) {
-  if (fiber) {
-    if (fiber->stack)
-      delete[] fiber->stack;
-    delete fiber;
-  }
-}
-
-void switch_to_fiber(Fiber *fiber) {
-  if (!g_fiber || !fiber)
-    return;
-  Fiber *old_fiber = g_fiber;
-  g_fiber = fiber;
-  switch_fiber_impl(old_fiber, fiber);
 }
 
 static void job_main() {
-  Job *job = &g_sched.jobs[g_job_index];
-  job->func(job->arg);
-  // Refresh the pointer, since it may have gone stale
-  job = &g_sched.jobs[g_job_index];
-  job->completed = true;
-  if (job->notify_counter)
-    job->notify_counter->decrement();
-  switch_fiber_impl(&job->fiber, &g_scheduler_fiber);
+  Job &job = g_worker_thread_state.job.get();
+  job.func(job.arg);
+  job.completed = true;
+  if (job.notify_counter)
+    job.notify_counter->decrement();
+  switch_fiber(&job.fiber, &g_worker_thread_state.scheduler_fiber);
 }
 
-void run_job_scheduler() {
-  while (g_sched.job_count > 0) {
-    while (g_sched.ready_queue.empty()) {
-    }
-    // Get the first task in the ready queue
-    g_job_index = g_sched.ready_queue.front();
-    g_sched.ready_queue.pop();
-    Job *job = &g_sched.jobs[g_job_index];
+bool job_scheduler_init(size_t worker_thread_count) {
+  if (!g_sched.job_pool.initialize(1024, 4096))
+    return false;
 
+  // Launch worker threads
+  for (size_t i = 0; i < worker_thread_count; i++) {
+    g_sched.worker_threads.emplace_back([i]() {
+      // Start at 1 so that index 0 is left for the main thread
+      g_worker_thread_state.thread_index = i + 1;
+      run_job_scheduler();
+    });
+  }
+  return true;
+}
+
+void job_scheduler_shutdown() {
+  // Signal worker threads to finish and wait for them
+  g_sched.stop.store(true, std::memory_order::release);
+  for (auto &t : g_sched.worker_threads)
+    t.join();
+  g_sched.job_pool.shutdown();
+};
+
+void run_job_scheduler() {
+#ifdef __SANITIZE_THREAD__
+  g_worker_thread_state.scheduler_fiber.tsan_fiber = __tsan_get_current_fiber();
+#endif
+  while (!g_sched.stop.load(std::memory_order::relaxed)) {
+    // Try to pop a job from the ready queue
+    auto lock = std::unique_lock(g_sched.ready_queue_mutex);
+    if (g_sched.ready_queue.empty()) {
+      // The main thread exits once we run out of jobs
+      if (g_worker_thread_state.thread_index == 0 &&
+          g_sched.job_count.load(std::memory_order::relaxed) == 0)
+        break;
+      continue;
+    }
+    g_worker_thread_state.job = g_sched.ready_queue.front();
+    g_sched.ready_queue.pop();
+    lock.unlock();
+
+    Job &job = g_worker_thread_state.job.get();
     // If the job's fiber has not been initialized, do it
-    if (!job->fiber.stack) {
-      char *stack = new char[job->stack_size];
+    if (!job.fiber.stack) {
+#ifdef __SANITIZE_THREAD__
+      job.fiber.tsan_fiber = __tsan_create_fiber(0);
+#endif
+      char *stack = new char[job.stack_size];
       if (!stack)
         return;
-      job->fiber.stack = stack;
-      job->fiber.rsp = reinterpret_cast<uint64_t>(stack + job->stack_size - 1);
-      // Make sure the stack is aligned according to the ABI: when CALL is
-      // executed, it must be 16 bytes aligned, then CALL pushes 8 bytes onto it
-      job->fiber.rsp = (job->fiber.rsp & 0xFFFFFFFFFFFFFF00) - 8;
-      job->fiber.rip = reinterpret_cast<uint64_t>(job_main);
+      job.fiber.stack = stack;
+      // Set up the stack according to the ABI
+      // - x86_64 SysV ABI:
+      //   - The stack grows downwards, so RSP starts at the highest stack
+      //     address
+      //   - When CALL is executed, the stack must be 16 bytes aligned, then
+      //     CALL pushes 8 bytes onto it
+      job.fiber.rsp = reinterpret_cast<uint64_t>(stack + job.stack_size - 1);
+      job.fiber.rsp = (job.fiber.rsp & 0xFFFFFFFFFFFFFFF0) - 8;
+      job.fiber.rip = reinterpret_cast<uint64_t>(job_main);
     }
 
     // Run the job's fiber
-    switch_fiber_impl(&g_scheduler_fiber, &job->fiber);
-
-    // Refresh the job pointer, since it may have gone stale
-    job = &g_sched.jobs[g_job_index];
+    switch_fiber(&g_worker_thread_state.scheduler_fiber, &job.fiber);
 
     // If the job has run to completion, free its fiber
-    if (job->completed) {
-      delete[] job->fiber.stack;
-      job->next_free_index = g_sched.first_free_job_index;
-      g_sched.first_free_job_index = g_job_index;
-      g_sched.job_count--;
+    if (job.completed) {
+#ifdef __SANITIZE_THREAD__
+      __tsan_destroy_fiber(job.fiber.tsan_fiber);
+#endif
+      delete[] job.fiber.stack;
+      g_sched.job_pool.free(g_worker_thread_state.job);
+      g_sched.job_count.fetch_sub(1, std::memory_order::relaxed);
     }
     // If the job yielded and is waiting on a counter, decrement the counter,
     // since it is now safe to enqueue the job again
-    else if (g_wait_counter) {
-      g_wait_counter->decrement();
-      g_wait_counter = nullptr;
+    else if (g_worker_thread_state.wait_counter) {
+      g_worker_thread_state.wait_counter->decrement();
+      g_worker_thread_state.wait_counter = nullptr;
     }
     // If the job yielded but is not waiting on a counter, enqueue it again
-    else
-      g_sched.ready_queue.push(g_job_index);
+    else {
+      auto lock = std::unique_lock(g_sched.ready_queue_mutex);
+      g_sched.ready_queue.push(g_worker_thread_state.job);
+    }
   }
 }
 
 void schedule_job(void (*func)(void *), void *arg, size_t arg_size,
                   size_t stack_size, JobCounter *notify_counter) {
-  Job j = {.fiber = {},
-           .func = func,
-           .arg = {},
-           .completed = false,
-           .stack_size = stack_size,
-           .notify_counter = notify_counter};
-  memcpy(j.arg, arg, arg_size);
+  auto j = g_sched.job_pool.alloc();
+  Job &job = j.get();
+  job = {.fiber = {},
+         .func = func,
+         .arg = {},
+         .completed = false,
+         .stack_size = stack_size,
+         .notify_counter = notify_counter};
+  memcpy(job.arg, arg, arg_size);
   if (notify_counter)
     notify_counter->increment();
-  g_sched.job_count++;
-  g_sched.jobs.push_back(j);
-  g_sched.ready_queue.push(g_sched.jobs.size() - 1);
+  g_sched.job_count.fetch_add(1, std::memory_order::relaxed);
+  auto lock = std::unique_lock(g_sched.ready_queue_mutex);
+  g_sched.ready_queue.push(j);
 }
 
 void job_yield() {
-  switch_fiber_impl(&g_sched.jobs[g_job_index].fiber, &g_scheduler_fiber);
+  switch_fiber(&g_worker_thread_state.job.get().fiber,
+               &g_worker_thread_state.scheduler_fiber);
 }
 
 void job_wait_for_counter(JobCounter &counter) {
-  g_wait_counter = &counter;
-  switch_fiber_impl(&g_sched.jobs[g_job_index].fiber, &g_scheduler_fiber);
+  // Store the continuation on the current job's stack and
+  // point the counter to it, then switch to the scheduler fiber. Pointing the
+  // counter directly to thread local storage is incorrect, since the scheduler
+  // will overwrite it with whatever job this thread executes next
+  auto this_job = g_worker_thread_state.job;
+  counter.m_continuation = &this_job;
+  g_worker_thread_state.wait_counter = &counter;
+  switch_fiber(&g_worker_thread_state.job.get().fiber,
+               &g_worker_thread_state.scheduler_fiber);
 }

@@ -13,16 +13,13 @@ public:
   void decrement();
 
 private:
+  friend void job_wait_for_counter(JobCounter &counter);
   std::atomic<int> m_counter;
-  size_t m_job_index;
+  void *m_continuation;
 };
 
-Fiber *convert_thread_to_fiber();
-void convert_fiber_to_thread();
-Fiber *create_fiber(void (*func)(), size_t stack_size);
-void destroy_fiber(Fiber *fiber);
-void switch_to_fiber(Fiber *fiber);
-
+bool job_scheduler_init(size_t worker_thread_count);
+void job_scheduler_shutdown();
 void run_job_scheduler();
 void schedule_job(void (*func)(void *), void *arg, size_t arg_size,
                   size_t stack_size, JobCounter *notify_counter);

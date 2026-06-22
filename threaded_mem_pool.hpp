@@ -7,7 +7,6 @@
 
 class ThreadedMemoryPool {
   using TaggedPtr = uint64_t;
-  using ObjectType = int;
 
 public:
   using IndexType = uint32_t;
@@ -55,6 +54,9 @@ public:
   class Object {
   public:
     Object() : m_index(ThreadedMemoryPool::InvalidIndex), m_obj(nullptr) {}
+    T &get() { return *m_obj; }
+
+    operator bool() { return m_obj != nullptr; }
 
   private:
     friend class ThreadedObjectPool;
@@ -71,8 +73,10 @@ public:
 
   Object alloc() {
     ThreadedMemoryPool::IndexType index = m_pool.alloc();
-    return {.m_index = index,
-            .m_obj = reinterpret_cast<T *>(m_pool.get(index))};
+    Object obj;
+    obj.m_index = index;
+    obj.m_obj = reinterpret_cast<T *>(m_pool.get(index));
+    return obj;
   }
 
   void free(Object &obj) {
