@@ -11,7 +11,8 @@
 #include <sanitizer/tsan_interface.h>
 #endif
 
-struct Fiber {
+#if defined(__x86_64__) || defined(_M_X64)
+struct Context {
   uint64_t rbx = 0;
   uint64_t rbp = 0;
   uint64_t r12 = 0;
@@ -20,10 +21,17 @@ struct Fiber {
   uint64_t r15 = 0;
   uint64_t rip = 0;
   uint64_t rsp = 0;
+};
+#else
+#error "Unsupported architecture"
+#endif
+
+struct Fiber {
   char *stack = nullptr;
 #ifdef __SANITIZE_THREAD__
   void *tsan_fiber = nullptr;
 #endif
+  Context context;
 };
 
 struct Job {
@@ -52,13 +60,13 @@ struct {
 } static thread_local g_worker_thread_state;
 
 // Platform-specific implementation of context switching
-extern "C" void switch_fiber_impl(Fiber *from, const Fiber *to);
+extern "C" void switch_context(Context *from, const Context *to);
 
 static void switch_fiber(Fiber *from, const Fiber *to) {
 #ifdef __SANITIZE_THREAD__
   __tsan_switch_to_fiber(to->tsan_fiber, 0);
 #endif
-  switch_fiber_impl(from, to);
+  switch_context(&from->context, &to->context);
 }
 
 JobCounter::JobCounter() : m_counter(1), m_continuation(nullptr) {}
@@ -145,9 +153,10 @@ void run_job_scheduler() {
       //     address
       //   - When CALL is executed, the stack must be 16 bytes aligned, then
       //     CALL pushes 8 bytes onto it
-      job.fiber.rsp = reinterpret_cast<uint64_t>(stack + job.stack_size - 1);
-      job.fiber.rsp = (job.fiber.rsp & 0xFFFFFFFFFFFFFFF0) - 8;
-      job.fiber.rip = reinterpret_cast<uint64_t>(job_main);
+      job.fiber.context.rsp =
+          reinterpret_cast<uint64_t>(stack + job.stack_size - 1);
+      job.fiber.context.rsp = (job.fiber.context.rsp & 0xFFFFFFFFFFFFFFF0) - 8;
+      job.fiber.context.rip = reinterpret_cast<uint64_t>(job_main);
     }
 
     // Run the job's fiber

@@ -7,5 +7,3 @@ enable_testing()
 add_subdirectory(tests)
 
 add_executable(fiber fiber.cpp fiber_sysv_x86_64.S threaded_mem_pool.cpp main.cpp)
-target_compile_options(fiber PRIVATE -fsanitize=thread)
-target_link_options(fiber PRIVATE -fsanitize=thread)

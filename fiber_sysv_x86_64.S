@@ -1,7 +1,7 @@
 .text
 .align 4
-.global switch_fiber_impl
-switch_fiber_impl:
+.global switch_context
+switch_context:
     # Store callee-saved registers for the currently executing fiber
     movq %rbx, 0x00(%rdi)
     movq %rbp, 0x08(%rdi)
@@ -16,7 +16,7 @@ switch_fiber_impl:
     # address pushed when calling this function
     leaq 8(%rsp), %r8
     movq %r8, 0x38(%rdi)
-    
+
     # Load calle-saved registers from the target fiber
     movq 0x00(%rsi), %rbx
     movq 0x08(%rsi), %rbp
@@ -27,5 +27,5 @@ switch_fiber_impl:
     # Load the stack pointer from the target fiber and jump to its code
     movq 0x38(%rsi), %rsp
     jmp *0x30(%rsi)
-    
+
     ret

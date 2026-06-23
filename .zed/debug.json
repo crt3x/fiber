@@ -8,6 +8,7 @@
     "build": {
       "command": "cmake --build build && cmake --install build --prefix install",
       "cwd": "${ZED_WORKTREE_ROOT}",
+      "save": "all",
     },
     "program": "${ZED_WORKTREE_ROOT}/build/fiber",
     "request": "launch",
